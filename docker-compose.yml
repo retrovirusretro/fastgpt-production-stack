@@ -1,0 +1,86 @@
+# FastGPT — Local Development
+# Usage: docker compose up -d
+# Open: http://localhost:3000 | root / 1234
+
+services:
+  fastgpt:
+    image: ghcr.io/labring/fastgpt:latest
+    container_name: fastgpt
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      - MONGODB_URI=mongodb://fastgpt:${MONGO_PASSWORD:-fastgpt-pass}@fastgpt-mongo:27017/fastgpt
+      - PG_URL=postgresql://fastgpt:${POSTGRES_PASSWORD:-fastgpt-pg-pass}@fastgpt-pg:5432/fastgpt
+      - REDIS_URL=redis://fastgpt-redis:6379
+      # Ollama — uses OpenAI-compatible API
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-http://ollama:11434/v1}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-ollama}
+      # Qdrant vector DB
+      - QDRANT_URL=${QDRANT_URL:-http://qdrant:6333}
+      - ROOT_PASSWORD=${FASTGPT_ROOT_PASSWORD:-1234}
+      - DEFAULT_ROOT_NAME=root
+      - JWT_SECRET=${JWT_SECRET:-change-me-jwt-secret}
+    depends_on:
+      fastgpt-mongo:
+        condition: service_healthy
+      fastgpt-pg:
+        condition: service_healthy
+    networks:
+      - agent-stack     # access Ollama + Qdrant from agent-stack
+      - fastgpt-internal
+
+  fastgpt-mongo:
+    image: mongo:6
+    container_name: fastgpt-mongo
+    restart: unless-stopped
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=fastgpt
+      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_PASSWORD:-fastgpt-pass}
+      - MONGO_INITDB_DATABASE=fastgpt
+    volumes:
+      - fastgpt-mongo:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      retries: 5
+    networks:
+      - fastgpt-internal
+
+  fastgpt-pg:
+    image: pgvector/pgvector:pg16
+    container_name: fastgpt-pg
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=fastgpt
+      - POSTGRES_USER=fastgpt
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-fastgpt-pg-pass}
+    volumes:
+      - fastgpt-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fastgpt"]
+      interval: 10s
+      retries: 5
+    networks:
+      - fastgpt-internal
+
+  fastgpt-redis:
+    image: redis:7-alpine
+    container_name: fastgpt-redis
+    restart: unless-stopped
+    volumes:
+      - fastgpt-redis:/data
+    networks:
+      - fastgpt-internal
+
+networks:
+  agent-stack:
+    external: true
+    name: agent-stack_default
+  fastgpt-internal:
+    driver: bridge
+
+volumes:
+  fastgpt-mongo:
+  fastgpt-pg:
+  fastgpt-redis:
